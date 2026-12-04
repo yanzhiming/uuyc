@@ -22,5 +22,18 @@ echo "== IPC 套接字 =="
 ss -xlp 2>/dev/null | grep -i uuyc || true
 
 echo
+echo "== GNOME 扩展 =="
+if command -v gnome-extensions >/dev/null 2>&1; then
+    gnome-extensions info drag-monitor@uuyc.netease.com 2>/dev/null | sed -n '1,8p'
+    echo "已启用扩展：$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null)"
+else
+    echo "未找到 gnome-extensions"
+fi
+
+echo
+echo "== Qt 分数缩放覆盖 =="
+cat "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/uuyc-gui.service.d/override.conf" 2>/dev/null || echo "未启用"
+
+echo
 echo "== 最近错误 =="
 journalctl -u uuyc.service -n 20 --no-pager 2>/dev/null | grep -Ei 'error|failed|listen' | tail -10
