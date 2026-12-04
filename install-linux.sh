@@ -1,21 +1,25 @@
 #!/bin/sh
 # ============================================================================
-# install-fedora.sh — 在 Fedora 上安装网易UU远程（官方 Linux 客户端）
+# install-linux.sh — 网易UU远程 Linux 跨发行版安装器
 #
 # 官方 install.sh 只支持 Ubuntu 18.04+。本脚本复用官方发布通道下载同一个
-# amd64 deb，解包后在 Fedora 上完成等效安装，并包含以下修复：
+# amd64 deb，在主流 Linux 发行版上完成等效安装，并包含以下修复：
 #
 #   1. 安装前检查 / 与 /run 的属主/权限（UU 服务端 IPC 会逐级校验父目录）；
-#   2. 安装 deb 负载时保护 /lib -> usr/lib 软链接（deb 内 lib/ 目录不得覆盖它）；
-#   3. 将 drag-monitor GNOME 扩展的 shell-version 补充为当前 GNOME Shell 版本
-#      （系统副本 + 运行 sudo 的桌面用户副本），否则扩展显示 OUT OF DATE；
-#   4. 按 Fedora 方式补做 deb postinst 的存储目录、日志目录、systemd 配置；
-#   5. 可选安装官方安装脚本同款的锁屏远程桌面扩展（仅 Wayland，交互确认）。
+#   2. 安装 deb 负载时保护 /lib（usrmerge 发行版为 /lib -> usr/lib 软链接）；
+#   3. 将 drag-monitor GNOME 扩展的 shell-version 补充为当前 GNOME Shell 主版本
+#      （系统副本 + 所有本地用户副本），避免扩展显示 OUT OF DATE；
+#   4. 补做 deb postinst 的存储目录、日志目录、systemd 配置；
+#   5. 可选安装官方安装脚本同款的锁屏远程桌面扩展（仅 Wayland，交互确认）；
+#   6. 安装后检查缺失的运行库，并按发行版给出依赖安装提示。
+#
+# 支持：Fedora/RHEL 系、Debian/Ubuntu 系、Arch 系、openSUSE 系，
+#       以及其它使用 systemd 的 x86_64 (amd64) 发行版。
 #
 # 用法：
-#   sudo sh install-fedora.sh
-#   sudo sh install-fedora.sh --package-url <https-url>
-#   sudo sh install-fedora.sh --package-file /path/to/uuyc.deb
+#   sudo sh install-linux.sh
+#   sudo sh install-linux.sh --package-url <https-url>
+#   sudo sh install-linux.sh --package-file /path/to/uuyc.deb
 # ============================================================================
 
 export LC_ALL=C.UTF-8
@@ -25,15 +29,22 @@ RELEASE_PACKAGE_URL='https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwq
 EXTENSION_UUID='drag-monitor@uuyc.netease.com'
 LOCKSCREEN_EXTENSION_UUID='allowlockedremotedesktop@kamens.us'
 
+# 从仓库运行时，把可重复执行的扩展兼容工具一并装到系统里（GNOME 升级后可重跑）。
+script_dir=''
+if [ -n "${0:-}" ] && [ -f "$0" ]; then
+	script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || script_dir=''
+fi
+
 usage() {
 	cat <<'EOF'
 用法:
-  sudo sh install-fedora.sh                        从官方发布通道下载并安装
-  sudo sh install-fedora.sh --package-url <URL>    使用指定的 deb 下载地址
-  sudo sh install-fedora.sh --package-file <PATH>  使用本地 deb（离线/测试）
-  sudo sh install-fedora.sh --help
+  sudo sh install-linux.sh                        从官方发布通道下载并安装
+  sudo sh install-linux.sh --package-url <URL>    使用指定的 deb 下载地址
+  sudo sh install-linux.sh --package-file <PATH>  使用本地 deb（离线/测试）
+  sudo sh install-linux.sh --help
 
 说明:
+  - 需要 Linux、root、systemd 与 x86_64 (amd64)；官方仅提供 amd64 deb。
   - 安装过程会停止正在运行的 UU 服务与客户端。
   - 安装完成后会启用 uuyc.socket / uuyc.service。
   - GNOME 扩展会按当前 GNOME Shell 版本补充兼容标记，注销重登后生效。
@@ -53,6 +64,52 @@ warn() {
 version_ge() {
 	# $1 >= $2
 	[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+
+detect_distro() {
+	[ -f /etc/os-release ] || fail os-release-unavailable
+	os_id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"' | head -n1)"
+	os_like="$(sed -n 's/^ID_LIKE=//p' /etc/os-release | tr -d '"' | head -n1)"
+	os_pretty="$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '"' | head -n1)"
+	[ -n "$os_pretty" ] || os_pretty=${os_id:-unknown}
+	case " $os_id $os_like " in
+		*' fedora '*|*' rhel '*|*' centos '*|*' rocky '*|*' alma '*|*' nobara '*|*' bazzite '*)
+			distro_family=rpm ;;
+		*' debian '*|*' ubuntu '*|*' linuxmint '*|*' pop '*|*' elementary '*|*' kali '*|*' raspbian '*)
+			distro_family=debian ;;
+		*' arch '*|*' archlinux '*|*' manjaro '*|*' endeavouros '*)
+			distro_family=arch ;;
+		*' opensuse '*|*' suse '*|*' sles '*|*' sled '*)
+			distro_family=suse ;;
+		*)
+			distro_family=unknown ;;
+	esac
+	printf '[INFO] distribution=%s family=%s\n' "$os_pretty" "$distro_family"
+}
+
+dependency_hint() {
+	case "$distro_family" in
+		rpm) printf 'sudo dnf install webkit2gtk4.1 libXres libsoup3 pulseaudio-libs xkeyboard-config mesa-libGL libxkbcommon-x11 bubblewrap' ;;
+		debian) printf 'sudo apt install libwebkit2gtk-4.1-0 libxres1 libpulse0 libxkbcommon-x11-0 libgl1 bubblewrap' ;;
+		arch) printf 'sudo pacman -S webkit2gtk-4.1 libxres libpulse libxkbcommon mesa bubblewrap' ;;
+		suse) printf 'sudo zypper install webkit2gtk4.1 libXres1 libpulse0 libxkbcommon-x11-0 Mesa-libGL1 bubblewrap' ;;
+		*) printf '请按发行版文档安装 WebKitGTK 4.1、libXres、PulseAudio、libxkbcommon、OpenGL 与 bubblewrap' ;;
+	esac
+}
+
+check_runtime_libs() {
+	command -v ldd >/dev/null 2>&1 || return 0
+	missing_all=''
+	for binary in uuyc uuyc_server uuyc_service uuyc_healthd uuyc_webview_host; do
+		[ -x "/opt/uuyc/bin/$binary" ] || continue
+		missing="$(LD_LIBRARY_PATH=/opt/uuyc/lib ldd "/opt/uuyc/bin/$binary" 2>/dev/null |
+			awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')" || missing=''
+		[ -z "$missing" ] || missing_all="$missing_all $binary: $missing;"
+	done
+	if [ -n "$missing_all" ]; then
+		warn "检测到缺失的系统库：$missing_all"
+		warn "依赖安装示例：$(dependency_hint)"
+	fi
 }
 
 extract_tar() {
@@ -95,9 +152,13 @@ install_payload() {
 		[ -e "$entry" ] || continue
 		base=${entry##*/}
 		if [ "$base" = lib ]; then
-			# Fedora 的 /lib 是指向 usr/lib 的软链接，绝不能被 deb 内的
-			# lib/ 目录覆盖；内容等价合并到 /usr/lib 即可。
-			dest=/usr/lib
+			# usrmerge 发行版（Fedora、新版 Debian/Ubuntu）的 /lib -> usr/lib；
+			# 非 usrmerge 发行版的 /lib 是真实目录，必须合并回 /lib。
+			if [ -L /lib ] && [ "$(readlink -f /lib 2>/dev/null)" = /usr/lib ]; then
+				dest=/usr/lib
+			else
+				dest=/lib
+			fi
 		else
 			dest="/$base"
 		fi
@@ -323,17 +384,27 @@ main() (
 	stage=preflight
 	[ "$(uname -s)" = Linux ] || fail unsupported-kernel
 	[ "$(id -u)" = 0 ] || fail root-required
-	[ -f /etc/os-release ] || fail os-release-unavailable
-	os_id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')" || fail os-release-unavailable
-	[ "$os_id" = fedora ] || fail unsupported-distribution
-	for tool in grep sed cat curl ar tar zstd python3 systemctl install mktemp rm chmod stat sha256sum sort find cp mkdir; do
+	[ -d /run/systemd/system ] || fail systemd-required
+	detect_distro
+	if command -v dpkg-query >/dev/null 2>&1 &&
+		dpkg-query -W -f='${Status}' uuyc 2>/dev/null | grep -q 'install ok installed'; then
+		warn "检测到 dpkg 已安装 uuyc；本脚本会直接覆盖其文件，apt/dpkg 的版本记录可能不一致。"
+	fi
+	for tool in grep sed cat tar python3 systemctl install mktemp rm chmod stat \
+		sha256sum sort find cp mkdir readlink awk head tr cut getent; do
 		command -v "$tool" >/dev/null || fail "missing-tool-$tool"
 	done
+	if [ -z "$package_file" ]; then
+		command -v curl >/dev/null || fail missing-tool-curl
+	fi
+	if ! command -v dpkg-deb >/dev/null 2>&1; then
+		command -v ar >/dev/null || fail missing-tool-ar
+	fi
 	check_secure_dir /
 	check_secure_dir /run
 
 	stage=download
-	temporary_dir="$(mktemp -d /tmp/uuyc-fedora-install.XXXXXXXXXX)" || fail temporary-directory-failed
+	temporary_dir="$(mktemp -d /tmp/uuyc-linux-install.XXXXXXXXXX)" || fail temporary-directory-failed
 	package_path="$temporary_dir/uuyc.deb"
 	if [ -n "$package_file" ]; then
 		cp -- "$package_file" "$package_path" || fail local-package-copy-failed
@@ -346,21 +417,33 @@ main() (
 	package_sha256="$(sha256sum "$package_path" | cut -d' ' -f1)" || fail checksum-failed
 
 	stage=verify
-	members="$(ar t "$package_path")" || fail invalid-deb
-	printf '%s\n' "$members" | grep -F -x debian-binary >/dev/null || fail invalid-deb
-	control_member="$(printf '%s\n' "$members" | grep -E '^control\.tar(\.(gz|xz|zst))?$' | head -n1)" || true
-	data_member="$(printf '%s\n' "$members" | grep -E '^data\.tar(\.(gz|xz|zst))?$' | head -n1)" || true
-	[ -n "$control_member" ] || fail invalid-deb
-	[ -n "$data_member" ] || fail invalid-deb
-	(cd "$temporary_dir" && ar x "$package_path") || fail deb-extract-failed
-	mkdir -p "$temporary_dir/control" "$temporary_dir/root" || fail temporary-directory-failed
-	extract_tar "$temporary_dir/$control_member" "$temporary_dir/control" || fail deb-extract-failed
-	extract_tar "$temporary_dir/$data_member" "$temporary_dir/root" || fail deb-extract-failed
-	control_file="$temporary_dir/control/control"
-	[ -f "$control_file" ] || fail invalid-deb
-	package_name="$(sed -n 's/^Package:[[:space:]]*//p' "$control_file" | head -n1)"
-	package_arch="$(sed -n 's/^Architecture:[[:space:]]*//p' "$control_file" | head -n1)"
-	package_version="$(sed -n 's/^Version:[[:space:]]*//p' "$control_file" | head -n1)"
+	mkdir -p "$temporary_dir/root" || fail temporary-directory-failed
+	if command -v dpkg-deb >/dev/null 2>&1; then
+		# Debian/Ubuntu 等发行版自带 dpkg-deb，直接解析，无需 ar/zstd。
+		package_name="$(dpkg-deb -f "$package_path" Package 2>/dev/null)" || fail invalid-deb
+		package_arch="$(dpkg-deb -f "$package_path" Architecture 2>/dev/null)" || fail invalid-deb
+		package_version="$(dpkg-deb -f "$package_path" Version 2>/dev/null)" || fail invalid-deb
+		dpkg-deb -x "$package_path" "$temporary_dir/root" || fail deb-extract-failed
+	else
+		members="$(ar t "$package_path")" || fail invalid-deb
+		printf '%s\n' "$members" | grep -F -x debian-binary >/dev/null || fail invalid-deb
+		control_member="$(printf '%s\n' "$members" | grep -E '^control\.tar(\.(gz|xz|zst))?$' | head -n1)" || true
+		data_member="$(printf '%s\n' "$members" | grep -E '^data\.tar(\.(gz|xz|zst))?$' | head -n1)" || true
+		[ -n "$control_member" ] || fail invalid-deb
+		[ -n "$data_member" ] || fail invalid-deb
+		case "$control_member $data_member" in
+			*.zst*) command -v zstd >/dev/null 2>&1 || fail missing-tool-zstd ;;
+		esac
+		(cd "$temporary_dir" && ar x "$package_path") || fail deb-extract-failed
+		mkdir -p "$temporary_dir/control" || fail temporary-directory-failed
+		extract_tar "$temporary_dir/$control_member" "$temporary_dir/control" || fail deb-extract-failed
+		extract_tar "$temporary_dir/$data_member" "$temporary_dir/root" || fail deb-extract-failed
+		control_file="$temporary_dir/control/control"
+		[ -f "$control_file" ] || fail invalid-deb
+		package_name="$(sed -n 's/^Package:[[:space:]]*//p' "$control_file" | head -n1)"
+		package_arch="$(sed -n 's/^Architecture:[[:space:]]*//p' "$control_file" | head -n1)"
+		package_version="$(sed -n 's/^Version:[[:space:]]*//p' "$control_file" | head -n1)"
+	fi
 	[ "$package_name" = uuyc ] || fail package-name-mismatch
 	[ "$package_arch" = amd64 ] || fail package-architecture-mismatch
 	printf '%s\n' "$package_version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' >/dev/null || fail invalid-package-version
@@ -390,6 +473,12 @@ main() (
 			/usr/share/icons/hicolor/256x256/apps/uuyc.ico >/dev/null 2>&1 ||
 			warn "restorecon 失败，SELinux 上下文可能未刷新"
 	fi
+	if [ -x /usr/lib/uuyc/webview-apparmor ]; then
+		# Debian/Ubuntu 上配置 WebView 的 AppArmor 放行；其它发行版为无操作。
+		/usr/lib/uuyc/webview-apparmor configure ||
+			warn "AppArmor WebView 配置失败（不影响基础远控功能）"
+	fi
+	check_runtime_libs
 
 	stage=configure
 	install -d -m 0755 /var/lib/Netease /var/lib/Netease/uuyc || fail storage-directory-failed
@@ -434,32 +523,40 @@ main() (
 		gnome_major="$(gnome-shell --version 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\)\..*/\1/p' | head -n1)" || true
 	fi
 	if [ -n "$gnome_major" ]; then
+		if [ -n "$script_dir" ] && [ -f "$script_dir/scripts/fix-gnome-extension.sh" ]; then
+			install -m 0755 "$script_dir/scripts/fix-gnome-extension.sh" /usr/lib/uuyc/fix-gnome-extension ||
+				warn "安装扩展兼容修复工具失败"
+		fi
 		patch_extension_metadata "/usr/share/gnome-shell/extensions/$EXTENSION_UUID/metadata.json" "$gnome_major" ||
 			warn "系统 GNOME 扩展 metadata 更新失败"
-		if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && command -v getent >/dev/null 2>&1; then
-			user_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)" || user_home=''
-			if [ -n "$user_home" ]; then
-				patch_extension_metadata "$user_home/.local/share/gnome-shell/extensions/$EXTENSION_UUID/metadata.json" "$gnome_major" ||
-					warn "用户 GNOME 扩展 metadata 更新失败"
-			fi
+		# 兼容多用户与 ostree 系发行版（/home 或 /var/home）。
+		user_homes="$(getent passwd | awk -F: '($6 ~ /^\/home\// || $6 ~ /^\/var\/home\//) {print $6}' | sort -u)" || user_homes=''
+		sudo_home=''
+		if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+			sudo_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)" || sudo_home=''
 		fi
-		printf '[INFO] GNOME 扩展 shell-version 已补充 %s，注销重登后生效\n' "$gnome_major"
+		{
+			printf '%s\n' "$user_homes"
+			[ -z "$sudo_home" ] || printf '%s\n' "$sudo_home"
+		} | sed '/^$/d' | sort -u > "$temporary_dir/user_homes"
+		while IFS= read -r user_home; do
+			[ -n "$user_home" ] || continue
+			patch_extension_metadata "$user_home/.local/share/gnome-shell/extensions/$EXTENSION_UUID/metadata.json" "$gnome_major" ||
+				warn "用户 GNOME 扩展 metadata 更新失败：$user_home"
+		done < "$temporary_dir/user_homes"
+		printf '[INFO] GNOME 扩展 shell-version 已补充 %s（系统副本 + 本地用户副本），注销重登后生效\n' "$gnome_major"
 	else
 		warn "未检测到 GNOME Shell，跳过扩展兼容性标记"
 	fi
 
 	stage=systemd
-	if [ -d /run/systemd/system ]; then
-		systemctl daemon-reload || fail daemon-reload-failed
-		systemctl enable uuyc.socket uuyc.service >/dev/null 2>&1 || fail enable-service-failed
-		systemctl start uuyc.socket || fail start-socket-failed
-		systemctl is-active --quiet uuyc.socket || fail control-socket-not-active
-		printf '[OK] uuyc.socket active\n'
-		if [ "$had_previous" = false ] && [ -f /usr/lib/uuyc/start-after-install ]; then
-			python3 /usr/lib/uuyc/start-after-install || warn "首次安装后的客户端启动步骤未完成"
-		fi
-	else
-		warn "未检测到运行中的 systemd，跳过服务启用"
+	systemctl daemon-reload || fail daemon-reload-failed
+	systemctl enable uuyc.socket uuyc.service >/dev/null 2>&1 || fail enable-service-failed
+	systemctl start uuyc.socket || fail start-socket-failed
+	systemctl is-active --quiet uuyc.socket || fail control-socket-not-active
+	printf '[OK] uuyc.socket active\n'
+	if [ "$had_previous" = false ] && [ -f /usr/lib/uuyc/start-after-install ]; then
+		python3 /usr/lib/uuyc/start-after-install || warn "首次安装后的客户端启动步骤未完成"
 	fi
 
 	if ! install_optional_extension; then

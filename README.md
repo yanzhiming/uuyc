@@ -1,49 +1,84 @@
-# uuyc — 网易UU远程 Fedora 安装与修复
+# uuyc — 网易UU远程 Linux 安装与修复
 
-在 Fedora 45（GNOME Shell 51.1 / Wayland / systemd）上安装网易UU远程官方 Linux 客户端。
-官方 `install.sh` 只支持 Ubuntu，本项目提供等价的 Fedora 脚本安装流程，并收录排障中发现的修复。
+在 Linux 上安装网易UU远程官方客户端。官方 `install.sh` 只支持 Ubuntu 18.04+，
+本项目提供跨发行版的脚本安装流程，并收录排障中发现的修复。
+已在 Fedora 45 / GNOME Shell 51.1 上验证。
+
+## 支持的发行版
+
+- Fedora / RHEL / CentOS Stream / Rocky / AlmaLinux 等 rpm 系
+- Debian / Ubuntu / Linux Mint / Pop!_OS 等 deb 系
+- Arch / Manjaro / EndeavourOS
+- openSUSE / SLES
+- 其它使用 systemd 的 x86_64 发行版（未识别时按通用流程安装）
+
+官方仅提供 `amd64` deb，因此只支持 x86_64；安装需要 systemd。
 
 ## 快速开始
 
 ```sh
 git clone https://cnb.cool/yanzhiming/uuyc.git
 cd uuyc
-sudo sh install-fedora.sh
+sudo sh install-linux.sh
 ```
 
-也可以使用已下载的官方 deb（离线或测试）：
+使用已下载的官方 deb（离线或测试）：
 
 ```sh
-sudo sh install-fedora.sh --package-file ./nrd-uuyc_4.48.7.27441-1_amd64.deb
+sudo sh install-linux.sh --package-file ./nrd-uuyc_4.48.7.27441-1_amd64.deb
 ```
 
 指定其它下载地址：
 
 ```sh
-sudo sh install-fedora.sh --package-url 'https://example.com/uuyc.deb'
+sudo sh install-linux.sh --package-url 'https://example.com/uuyc.deb'
 ```
 
 安装完成后从应用菜单启动“网易UU远程”，或运行 `uuyc`。
 
-## install-fedora.sh 做了什么
+## install-linux.sh 做了什么
 
 1. 从官方发布通道下载与官网相同的 amd64 deb（默认
    `https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwqd`）。
-2. 使用 `ar` + `tar` 解包，不依赖 `dpkg` / `apt`。
+2. 解包：deb 系优先用 `dpkg-deb`，其它发行版用 `ar` + `tar`（支持 zst/xz/gz）。
 3. 校验包名、架构、版本号，并输出 SHA256。
-4. 安装前停止已运行的服务与客户端；安装 `/opt/uuyc`、`/usr/bin`、systemd
-   unit、桌面文件、图标和 GNOME 扩展。
-5. 保护 Fedora 的 `/lib -> usr/lib` 软链接（deb 内的 `lib/` 目录不得覆盖它）。
-6. 补做 deb `postinst` 在 Fedora 上需要的手工步骤：`/var/lib/Netease/uuyc`
-   存储目录、`install_config.ini`、`/opt/uuyc/log` 各种日志目录及权限。
-7. `systemctl enable uuyc.socket uuyc.service` 并启动 socket。
-8. 将 GNOME 扩展 `drag-monitor@uuyc.netease.com` 的 `shell-version`
-   补充为当前 GNOME Shell 主版本（系统副本 + 执行 sudo 的桌面用户副本）。
-9. 可选：按官方安装脚本同样的方式，交互式安装锁屏远程桌面扩展
-   `allowlockedremotedesktop@kamens.us`（仅 Wayland，默认不安装）。
+4. 停止已运行的 UU 服务与客户端。
+5. 安装 `/opt/uuyc`、`/usr/bin`、systemd unit、桌面文件、图标和 GNOME 扩展。
+6. 自动识别 usrmerge：`/lib -> usr/lib` 的发行版合并到 `/usr/lib`，
+   非 usrmerge 的发行版合并回 `/lib`，不会破坏 `/lib`。
+7. 补做 deb `postinst` 的存储目录、`install_config.ini`、日志目录与权限。
+8. 在 Ubuntu 24.04+ 等启用 AppArmor 用户命名空间限制的系统上配置 WebView 放行；
+   其它发行版自动跳过。
+9. `systemctl enable uuyc.socket uuyc.service` 并启动 socket。
+10. 按当前 GNOME Shell 主版本修补 UU 的 `drag-monitor` 扩展，
+    覆盖系统副本和所有本地用户副本。
+11. 可选：交互式安装官方同款的锁屏远程桌面扩展
+    `allowlockedremotedesktop@kamens.us`（仅 Wayland，默认不安装）。
+12. 检查运行库缺失情况，并按发行版打印依赖安装提示。
 
 安装脚本会检查 `/` 与 `/run` 的属主和权限；不满足 UU 服务端 IPC 校验时会
 直接报错并给出修复命令（见下文根因）。
+
+## 跨 GNOME 版本
+
+扩展 `drag-monitor@uuyc.netease.com` 的 metadata 只声明了发布时的 GNOME
+版本（deb 内为 `46`，用户缓存可能为 `46`、`49`），GNOME 大版本升级后会显示
+`OUT OF DATE` 并停止加载。
+
+安装脚本不硬编码版本，而是读取 `gnome-shell --version` 的主版本，并追加到：
+
+- `/usr/share/gnome-shell/extensions/drag-monitor@uuyc.netease.com/metadata.json`
+- `/home/*/.local/share/gnome-shell/extensions/drag-monitor@uuyc.netease.com/metadata.json`
+- `/var/home/*/...`（ostree 系发行版）
+
+GNOME Shell 只在启动/重登时读取扩展 metadata，**注销并重新登录后生效**。
+
+GNOME 大版本升级后可重新执行（从仓库安装时也会把它装到
+`/usr/lib/uuyc/fix-gnome-extension`）：
+
+```sh
+sudo ./scripts/fix-gnome-extension.sh
+```
 
 ## 修复内容
 
@@ -71,19 +106,12 @@ sudo systemctl restart uuyc.service
 ```
 
 服务端随后正常监听 `/run/uuyc-utils-*` 与 `/run/uuyc-server-storage.sock`，
-GUI 显示主界面。
+GUI 显示主界面。安装脚本会自动做同样的前置检查。
 
-### 2. GNOME 扩展在 GNOME 51 上显示 OUT OF DATE
+### 2. GNOME 扩展 OUT OF DATE
 
-官方 deb 内的扩展 metadata 只声明了 `46`；客户端用户目录中的副本声明
-`46`、`49`，在 GNOME Shell 51.1 上都会被标记为 OUT OF DATE，扩展不会加载。
-`install-fedora.sh` 会读取当前 `gnome-shell --version`，把主版本追加进
-`shell-version`：
-
-- `/usr/share/gnome-shell/extensions/drag-monitor@uuyc.netease.com/metadata.json`
-- `~/.local/share/gnome-shell/extensions/drag-monitor@uuyc.netease.com/metadata.json`
-
-GNOME Shell 只在启动/重登时读取扩展 metadata，**注销并重新登录后生效**。
+见上文“跨 GNOME 版本”。`scripts/fix-gnome-extension.sh` 可重复运行，
+适用于任意 GNOME 46+ 版本。
 
 ### 3. 125% 分数缩放下的 Qt 界面模糊（可选）
 
@@ -100,24 +128,37 @@ UU 是 Qt5/X11 应用。GNOME 分数缩放会给 XWayland 2x 缓冲区，合成�
 仅在 125%/150% 等分数缩放下使用；100% 缩放不要启用，否则界面会过大。
 窗口尺寸的进一步调整尚未处理，后续再修。
 
-## 脚本
+## 依赖
 
-- `install-fedora.sh`：Fedora 脚本安装器（下载、解包、安装、修复、systemd、扩展）。
-- `scripts/check-env.sh`：只读检查（目录属主、服务、socket、扩展、Qt 缩放配置）。
-- `scripts/fix-root-owner.sh`：修复 `/` 属主（需 root）。
-- `scripts/fix-qt-scaling.sh`：分数缩放下启用/禁用 Qt 2x 渲染。
-- `scripts/rescue-restore-perms.sh`：救援模式下恢复 RPM 记录的属主与权限。
-
-## Fedora 依赖
-
-deb 已自带大部分运行库。Fedora 侧仍需常见的桌面/多媒体库，例如：
+deb 已自带大部分运行库。各发行版通常还需要：
 
 ```sh
+# Fedora / RHEL
 sudo dnf install webkit2gtk4.1 libXres libsoup3 pulseaudio-libs \
     xkeyboard-config mesa-libGL libxkbcommon-x11 bubblewrap
+
+# Debian / Ubuntu
+sudo apt install libwebkit2gtk-4.1-0 libxres1 libpulse0 \
+    libxkbcommon-x11-0 libgl1 bubblewrap
+
+# Arch
+sudo pacman -S webkit2gtk-4.1 libxres libpulse libxkbcommon mesa bubblewrap
+
+# openSUSE
+sudo zypper install webkit2gtk4.1 libXres1 libpulse0 \
+    libxkbcommon-x11-0 Mesa-libGL1 bubblewrap
 ```
 
-若缺少库，服务日志会给出 `error while loading shared libraries`；可按提示补装。
+若缺少库，安装脚本会根据 `ldd` 输出提醒并打印对应安装命令。
+
+## 脚本
+
+- `install-linux.sh`：跨发行版安装器（下载、解包、安装、修复、systemd、扩展）。
+- `scripts/fix-gnome-extension.sh`：为当前 GNOME Shell 版本修正扩展标记（可重跑）。
+- `scripts/fix-qt-scaling.sh`：分数缩放下启用/禁用 Qt 2x 渲染。
+- `scripts/check-env.sh`：只读检查（目录属主、服务、socket、扩展、Qt 缩放配置）。
+- `scripts/fix-root-owner.sh`：修复 `/` 属主（需 root）。
+- `scripts/rescue-restore-perms.sh`：救援模式下恢复 RPM 记录的属主与权限。
 
 ## 注意：不要随意 chown -R /usr
 
