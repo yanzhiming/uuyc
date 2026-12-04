@@ -14,7 +14,16 @@
 
 官方仅提供 `amd64` deb，因此只支持 x86_64；安装需要 systemd。
 
-## 快速开始
+## 快速开始（无需克隆）
+
+```sh
+curl -fsSL 'https://cnb.cool/yanzhiming/uuyc/-/git/raw/main/install-linux.sh' | sudo sh
+```
+
+> 仓库根目录的 `install.sh` 是官方 Ubuntu 脚本；Fedora 等其它发行版请使用
+> `install-linux.sh`（即上面的地址）。
+
+也可以克隆仓库后本地执行：
 
 ```sh
 git clone https://cnb.cool/yanzhiming/uuyc.git
@@ -73,12 +82,14 @@ sudo sh install-linux.sh --package-url 'https://example.com/uuyc.deb'
 
 GNOME Shell 只在启动/重登时读取扩展 metadata，**注销并重新登录后生效**。
 
-GNOME 大版本升级后可重新执行（从仓库安装时也会把它装到
-`/usr/lib/uuyc/fix-gnome-extension`）：
+GNOME 大版本升级后，可重新执行上面的网络安装命令，或使用仓库脚本：
 
 ```sh
 sudo ./scripts/fix-gnome-extension.sh
 ```
+
+克隆安装时，安装器还会把该工具装到 `/usr/lib/uuyc/fix-gnome-extension`，
+可直接重复运行；使用网络一行命令安装时，重新执行同一命令即可刷新。
 
 ## 修复内容
 
