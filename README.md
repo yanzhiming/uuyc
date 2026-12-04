@@ -90,7 +90,8 @@ sudo ./scripts/fix-gnome-extension.sh
 2. 属主必须是 **root (uid 0)**；
 3. group/other 不能有写权限（除非设置了 sticky 位）。
 
-本机 `/` 曾被改为 `siem:siem`，校验到 `/` 时 `st_uid(1000) != 0`，返回
+某些环境下 `/` 的属主可能被改成普通用户（例如 `user:user`），校验到 `/` 时
+`st_uid(1000) != 0`，返回
 `EACCES(13)`，最终报：
 
 ```text
