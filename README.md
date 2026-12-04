@@ -139,12 +139,13 @@ UU 是 Qt5/X11 应用。GNOME 分数缩放会给 XWayland 2x 缓冲区，合成�
 文字清晰度与原生应用一致：
 
 ```sh
-./scripts/fix-qt-scaling.sh enable    # 写入 QT_SCALE_FACTOR=2 并重启 GUI
+./scripts/fix-qt-scaling.sh enable    # 仅分数缩放；100% 时会拒绝
 ./scripts/fix-qt-scaling.sh disable   # 移除并重启 GUI
-./scripts/fix-qt-scaling.sh status
+./scripts/fix-qt-scaling.sh status    # 查看当前缩放与启用状态
 ```
 
-仅在 125%/150% 等分数缩放下使用；100% 缩放不要启用，否则界面会过大。
+脚本会读取 `~/.config/monitors.xml` 判断当前缩放；100% 时 `enable` 会直接退出，
+确需启用可加 `--force`。仅在 125%/150% 等分数缩放下使用，否则界面会过大。
 窗口尺寸的进一步调整尚未处理，后续再修。
 
 ## 依赖
