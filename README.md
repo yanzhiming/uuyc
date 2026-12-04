@@ -14,7 +14,9 @@
 
 官方仅提供 `amd64` deb，因此只支持 x86_64；安装需要 systemd。
 
-## 快速开始（无需克隆）
+## 快速开始
+
+一键安装：
 
 ```sh
 curl -fsSL 'https://cnb.cool/yanzhiming/uuyc/-/git/raw/main/install-linux.sh' | sudo sh
