@@ -1,0 +1,30 @@
+ref::
+  push:
+    github_sync:
+      imports:
+        - https://cnb.cool/FlatpakCN/config-vault/-/blob/main/github.yml
+      stages:
+        - name: 同步到 GitHub
+          image: tencentcom/git-sync
+          settings:
+            target_url: https://github.com/yanzhiming/uuyc.git
+            auth_type: https
+            username: ${GITHUB_USERNAME}
+            password: ${GITHUB_TOKEN}
+            force: true
+            push_tags: true
+
+  tag_push:
+    github_sync:
+      imports:
+        - https://cnb.cool/FlatpakCN/config-vault/-/blob/main/github.yml
+      stages:
+        - name: 同步标签到 GitHub
+          image: tencentcom/git-sync
+          settings:
+            target_url: https://github.com/yanzhiming/uuyc.git
+            auth_type: https
+            username: ${GITHUB_USERNAME}
+            password: ${GITHUB_TOKEN}
+            force: true
+            push_tags: true
