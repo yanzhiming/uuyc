@@ -1,8 +1,8 @@
-ref::
+main:
   push:
     github_sync:
       imports:
-        - https://cnb.cool/FlatpakCN/config-vault/-/blob/main/github.yml
+        - https://cnb.cool/yanzhiming/config-vault/-/blob/main/github.yml
       stages:
         - name: 同步到 GitHub
           image: tencentcom/git-sync
@@ -17,7 +17,7 @@ ref::
   tag_push:
     github_sync:
       imports:
-        - https://cnb.cool/FlatpakCN/config-vault/-/blob/main/github.yml
+        - https://cnb.cool/yanzhiming/config-vault/-/blob/main/github.yml
       stages:
         - name: 同步标签到 GitHub
           image: tencentcom/git-sync
